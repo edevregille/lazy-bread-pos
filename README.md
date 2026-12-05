@@ -32,7 +32,7 @@ NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=your_google_maps_api_key_here
 NEXTAUTH_SECRET=your_nextauth_secret_here
 NEXTAUTH_URL=http://localhost:3000
 
-# Backend API (orders, subscriptions, revenue CSV aggregates). Set in Vercel/server env.
+# Backend API (orders, revenue CSV aggregates). Set in Vercel/server env.
 # SERVICE_ORDERS_MGT_API_URL=https://xxxx.execute-api.region.amazonaws.com/dev
 ```
 

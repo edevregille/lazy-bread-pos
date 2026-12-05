@@ -12,7 +12,6 @@ import { Product, Cart, LogLevel } from "@/app/types";
 import { products } from "@/config/config";
 import { calculateCartTotal, isValidEmail, fetchReaders, pay, retrievePaymentStatus } from "@/lib/utils";
 import Receipt from "@/components/receipt";
-import SubscriptionsList from "@/components/SubscriptionsList";
 import CustomersList from "@/components/CustomersList";
 import RevenueView from "@/components/RevenueView";
 import WebAnalyticsView from "@/components/WebAnalyticsView";
@@ -26,7 +25,7 @@ products.map((el: Product) => el.id).forEach((el: string) => (initQty[el] = 0));
 
 export default function Console() {
   const { data: session } = useSession();
-  const [activeTab, setActiveTab] = useState<'pos' | 'orders' | 'subscriptions' | 'customers' | 'revenue' | 'webAnalytics' | 'settings'>('pos');
+  const [activeTab, setActiveTab] = useState<'pos' | 'orders' | 'customers' | 'revenue' | 'webAnalytics' | 'settings'>('pos');
   const [cart, setCart] = useState<Cart>(initQty);
   const [reader, setReader] = useState<ReaderType | null>(null);
   const [statusMsg, setStatusMsg] = useState<{
@@ -311,11 +310,6 @@ export default function Console() {
           {/* Orders Tab Content */}
           {activeTab === 'orders' && (
             <OrdersList />
-          )}
-
-          {/* Subscriptions Tab Content */}
-          {activeTab === 'subscriptions' && (
-            <SubscriptionsList />
           )}
 
           {/* Customers Tab Content */}

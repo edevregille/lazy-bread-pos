@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useSession, signOut } from "next-auth/react";
 
-type TabType = 'pos' | 'orders' | 'subscriptions' | 'customers' | 'revenue' | 'webAnalytics' | 'settings';
+type TabType = 'pos' | 'orders' | 'customers' | 'revenue' | 'webAnalytics' | 'settings';
 
 interface MenuDropdownProps {
   activeTab: TabType;
@@ -19,7 +19,6 @@ interface MenuItem {
 const menuItems: MenuItem[] = [
   { id: 'pos', label: 'Point of Sale', icon: '💳' },
   { id: 'orders', label: 'Deliveries', icon: '🚚' },
-  { id: 'subscriptions', label: 'Subscriptions', icon: '📅' },
   { id: 'customers', label: 'Customers', icon: '👥' },
   { id: 'revenue', label: 'Revenue', icon: '📈' },
   { id: 'webAnalytics', label: 'Web Analytics', icon: '📊' },

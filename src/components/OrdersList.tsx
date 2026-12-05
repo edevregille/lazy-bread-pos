@@ -21,7 +21,7 @@ type OrderItem = {
 interface Order {
   id: string;
   items: OrderItem[];
-  orderType: 'online' | 'subscription' | 'in-person';
+  orderType: 'online' | 'in-person';
   deliveryDate: string;
   address: string;
   city: string;
