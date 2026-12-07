@@ -9,6 +9,7 @@ import {
    cancelOrder,
    formatDeliveryDate,
 } from '@/lib/deliveryService';
+import { products as fallbackProducts } from '@/config/config';
 
 type OrderItem = {
   id: string;
@@ -16,7 +17,15 @@ type OrderItem = {
   price: number;
   quantity: number;
   total: number;
+  // Set on items added at delivery time (not part of the original order).
+  added?: boolean;
 };
+
+interface CatalogItem {
+  id: string;
+  name: string;
+  price: number;
+}
 
 interface Order {
   id: string;
@@ -58,6 +67,10 @@ interface DeliveryDateSummary {
 
 // Stripe rejects charges below $0.50 USD
 const MIN_CHARGE_AMOUNT = 0.5;
+// Guard against typos when the amount is entered by hand (mirrors the capture route).
+const MAX_CHARGE_AMOUNT = 1000;
+// Highest quantity selectable per line while adjusting.
+const MAX_ITEM_QUANTITY = 50;
 
 export default function OrdersList() {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -72,6 +85,9 @@ export default function OrdersList() {
   const [editingOrders, setEditingOrders] = useState<Set<string>>(new Set());
   const [draftItems, setDraftItems] = useState<Record<string, OrderItem[]>>({});
   const [adjustmentReasons, setAdjustmentReasons] = useState<Record<string, string>>({});
+  // Amount typed by hand; when set it replaces the amount computed from the items.
+  const [amountOverrides, setAmountOverrides] = useState<Record<string, string>>({});
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   // "Cancel order" confirmation dialog
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null);
   const [cancellingOrder, setCancellingOrder] = useState(false);
@@ -80,7 +96,31 @@ export default function OrdersList() {
 
   useEffect(() => {
     fetchOrders();
+    fetchCatalog();
   }, []);
+
+  // The breads offered on the website (managed in Settings). Falls back to the
+  // POS product list if the config API is not reachable.
+  const fetchCatalog = async () => {
+    const fallback = fallbackProducts.map(p => ({ id: p.id, name: p.name, price: p.unitCost }));
+    const apiUrl = process.env.NEXT_PUBLIC_CONFIG_API_URL;
+    if (!apiUrl) {
+      setCatalog(fallback);
+      return;
+    }
+    try {
+      const response = await fetch(apiUrl);
+      const data = await response.json();
+      const breads: Array<{ id: string; name: string; price: number }> = data?.config?.BREAD_TYPES ?? [];
+      const items = breads
+        .filter(b => b && typeof b.price === 'number' && b.price > 0)
+        .map(b => ({ id: b.id, name: b.name, price: b.price }));
+      setCatalog(items.length > 0 ? items : fallback);
+    } catch (err) {
+      console.error('Error loading product catalog:', err);
+      setCatalog(fallback);
+    }
+  };
 
   useEffect(() => {
     if (orders.length > 0) {
@@ -207,16 +247,44 @@ export default function OrdersList() {
 
   // Adjustments are applied as a delta against the ordered items rather than by summing
   // the draft, so anything in the total that is not a line item (fees, discounts) survives.
-  const getChargeAmount = (order: Order): number => {
+  const getItemsAmount = (order: Order): number => {
     const draft = draftItems[order.id];
     if (!draft) return getOrderAmount(order);
     const delta = sumItems(getOrderItems(order)) - sumItems(draft);
     return Math.max(0, Math.round((order.totalAmount - delta) * 100) / 100);
   };
 
+  const getOverrideAmount = (order: Order): number | null => {
+    if (!editingOrders.has(order.id)) return null;
+    const raw = amountOverrides[order.id]?.trim();
+    if (!raw) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : null;
+  };
+
+  const getChargeAmount = (order: Order): number =>
+    getOverrideAmount(order) ?? getItemsAmount(order);
+
   const isAdjusted = (order: Order): boolean =>
     Boolean(draftItems[order.id]) &&
     Math.round(getChargeAmount(order) * 100) !== Math.round(order.totalAmount * 100);
+
+  // Items differ from what was ordered (e.g. a swap at the same price).
+  const hasItemChanges = (order: Order): boolean => {
+    const draft = draftItems[order.id];
+    if (!draft) return false;
+    const original = getOrderItems(order);
+    const kept = draft.filter(item => !item.added || item.quantity > 0);
+    return (
+      kept.length !== original.length ||
+      kept.some((item, i) => item.added || item.quantity !== original[i]?.quantity)
+    );
+  };
+
+  const isChargeAmountValid = (order: Order): boolean => {
+    const amount = getChargeAmount(order);
+    return amount >= MIN_CHARGE_AMOUNT && amount <= MAX_CHARGE_AMOUNT;
+  };
 
   const clearAdjustment = (orderId: string) => {
     setDraftItems(prev => {
@@ -225,6 +293,11 @@ export default function OrdersList() {
       return next;
     });
     setAdjustmentReasons(prev => {
+      const next = { ...prev };
+      delete next[orderId];
+      return next;
+    });
+    setAmountOverrides(prev => {
       const next = { ...prev };
       delete next[orderId];
       return next;
@@ -248,10 +321,8 @@ export default function OrdersList() {
     setEditingOrders(prev => new Set(prev).add(order.id));
   };
 
-  // Quantities can only go down: this flow is for shortfalls at delivery, not upsells.
   const setItemQuantity = (order: Order, index: number, quantity: number) => {
-    const orderedQuantity = getOrderItems(order)[index]?.quantity ?? 0;
-    const nextQuantity = Math.max(0, Math.min(orderedQuantity, Math.floor(quantity) || 0));
+    const nextQuantity = Math.max(0, Math.min(MAX_ITEM_QUANTITY, Math.floor(quantity) || 0));
 
     setDraftItems(prev => {
       const current = prev[order.id] ?? getOrderItems(order).map(item => ({ ...item }));
@@ -264,6 +335,49 @@ export default function OrdersList() {
         )
       };
     });
+  };
+
+  // Add a product from the catalog; if it is already in the order, bump its quantity.
+  const addCatalogItem = (order: Order, productId: string) => {
+    const product = catalog.find(p => p.id === productId);
+    if (!product) return;
+
+    setDraftItems(prev => {
+      const current = prev[order.id] ?? getOrderItems(order).map(item => ({ ...item }));
+      const existingIndex = current.findIndex(
+        item => item.id === product.id || item.name.trim().toLowerCase() === product.name.trim().toLowerCase()
+      );
+      if (existingIndex >= 0) {
+        return {
+          ...prev,
+          [order.id]: current.map((item, i) => {
+            if (i !== existingIndex) return item;
+            const quantity = Math.min(MAX_ITEM_QUANTITY, item.quantity + 1);
+            return { ...item, quantity, total: (item.price || 0) * quantity };
+          })
+        };
+      }
+      return {
+        ...prev,
+        [order.id]: [
+          ...current,
+          { id: product.id, name: product.name, price: product.price, quantity: 1, total: product.price, added: true }
+        ]
+      };
+    });
+  };
+
+  // Items added during this adjustment are dropped entirely rather than kept at 0.
+  const removeItem = (order: Order, index: number) => {
+    const item = draftItems[order.id]?.[index];
+    if (item?.added) {
+      setDraftItems(prev => ({
+        ...prev,
+        [order.id]: (prev[order.id] ?? []).filter((_, i) => i !== index)
+      }));
+    } else {
+      setItemQuantity(order, index, 0);
+    }
   };
 
   const handleMarkAsDelivered = async (order: Order) => {
@@ -333,6 +447,14 @@ export default function OrdersList() {
       return;
     }
 
+    if (chargeAmount > MAX_CHARGE_AMOUNT) {
+      setCaptureMessages(prev => ({
+        ...prev,
+        [order.id]: `Error: Amount cannot be more than ${formatCurrency(MAX_CHARGE_AMOUNT)}.`
+      }));
+      return;
+    }
+
     setCapturingPayments(prev => new Set(prev).add(order.id));
     setCaptureMessages(prev => ({ ...prev, [order.id]: '' }));
 
@@ -343,16 +465,18 @@ export default function OrdersList() {
         order.stripePaymentMethodId || undefined,
         chargeAmount,
         order.id,
-        adjusted
+        adjusted || hasItemChanges(order)
           ? {
               originalAmount: order.totalAmount,
               reason: adjustmentReasons[order.id]?.trim() || undefined,
-              items: (draftItems[order.id] ?? []).map(({ id, name, price, quantity }) => ({
-                id,
-                name,
-                price,
-                quantity
-              }))
+              items: (draftItems[order.id] ?? [])
+                .filter(item => !item.added || item.quantity > 0)
+                .map(({ id, name, price, quantity }) => ({
+                  id,
+                  name,
+                  price,
+                  quantity
+                }))
             }
           : undefined
       );
@@ -692,13 +816,15 @@ export default function OrdersList() {
                       {editingOrders.has(order.id) ? (
                         <>
                           {(draftItems[order.id] ?? []).map((item: OrderItem, index) => {
-                            const orderedQuantity = getOrderItems(order)[index]?.quantity ?? 0;
+                            const orderedQuantity = item.added ? 0 : getOrderItems(order)[index]?.quantity ?? 0;
                             return (
                               <div key={index} className="flex flex-wrap items-center justify-between gap-2 text-xs lg:text-sm">
                                 <span className="flex-1 min-w-[8rem] text-gray-700">
                                   {item.name}
                                   <span className="text-gray-400"> · {formatCurrency(item.price || 0)} ea</span>
-                                  {item.quantity !== orderedQuantity && (
+                                  {item.added ? (
+                                    <span className="text-green-700"> (added)</span>
+                                  ) : item.quantity !== orderedQuantity && (
                                     <span className="text-amber-600"> (ordered {orderedQuantity})</span>
                                   )}
                                 </span>
@@ -716,7 +842,7 @@ export default function OrdersList() {
                                     type="number"
                                     inputMode="numeric"
                                     min={0}
-                                    max={orderedQuantity}
+                                    max={MAX_ITEM_QUANTITY}
                                     value={item.quantity}
                                     onChange={(e) => setItemQuantity(order, index, Number(e.target.value))}
                                     aria-label={`Quantity delivered for ${item.name}`}
@@ -725,7 +851,7 @@ export default function OrdersList() {
                                   <button
                                     type="button"
                                     onClick={() => setItemQuantity(order, index, item.quantity + 1)}
-                                    disabled={item.quantity >= orderedQuantity}
+                                    disabled={item.quantity >= MAX_ITEM_QUANTITY}
                                     aria-label={`Increase ${item.name}`}
                                     className="w-7 h-7 rounded-lg bg-gray-100 text-gray-700 font-bold hover:bg-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95"
                                   >
@@ -736,9 +862,9 @@ export default function OrdersList() {
                                   </span>
                                   <button
                                     type="button"
-                                    onClick={() => setItemQuantity(order, index, 0)}
-                                    disabled={item.quantity === 0}
-                                    title="Sold out — remove from this delivery"
+                                    onClick={() => removeItem(order, index)}
+                                    disabled={!item.added && item.quantity === 0}
+                                    title={item.added ? 'Remove this added item' : 'Sold out — remove from this delivery'}
                                     aria-label={`Remove ${item.name} from this delivery`}
                                     className="w-7 h-7 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95"
                                   >
@@ -749,10 +875,69 @@ export default function OrdersList() {
                             );
                           })}
 
-                          <div className="flex justify-between pt-2 mt-1 border-t border-gray-200 text-sm font-semibold text-gray-900">
-                            <span>Amount to collect</span>
-                            <span>{formatCurrency(getChargeAmount(order))}</span>
+                          {catalog.length > 0 && (
+                            <select
+                              value=""
+                              onChange={(e) => addCatalogItem(order, e.target.value)}
+                              aria-label="Add an item to this order"
+                              className="w-full mt-1 px-3 py-2 text-xs lg:text-sm text-gray-900 bg-white border border-dashed border-gray-300 rounded-lg"
+                            >
+                              <option value="">+ Add item…</option>
+                              {catalog.map(product => (
+                                <option key={product.id} value={product.id}>
+                                  {product.name} · {formatCurrency(product.price)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 mt-1 border-t border-gray-200 text-sm font-semibold text-gray-900">
+                            <label htmlFor={`amount-${order.id}`}>Amount to collect</label>
+                            <div className="flex items-center gap-2">
+                              {getOverrideAmount(order) !== null && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAmountOverrides(prev => {
+                                      const next = { ...prev };
+                                      delete next[order.id];
+                                      return next;
+                                    })
+                                  }
+                                  title="Go back to the amount computed from the items"
+                                  className="text-xs font-normal text-blue-600 hover:underline"
+                                >
+                                  Use items total ({formatCurrency(getItemsAmount(order))})
+                                </button>
+                              )}
+                              <div className="flex items-center border border-gray-300 rounded-lg px-2 h-8 bg-white">
+                                <span className="text-gray-500">$</span>
+                                <input
+                                  id={`amount-${order.id}`}
+                                  type="number"
+                                  inputMode="decimal"
+                                  min={0}
+                                  step="0.01"
+                                  value={amountOverrides[order.id] ?? getItemsAmount(order).toFixed(2)}
+                                  onChange={(e) =>
+                                    setAmountOverrides(prev => ({ ...prev, [order.id]: e.target.value }))
+                                  }
+                                  className="w-20 text-right text-gray-900 outline-none"
+                                />
+                              </div>
+                            </div>
                           </div>
+
+                          {getChargeAmount(order) > order.totalAmount && getChargeAmount(order) <= MAX_CHARGE_AMOUNT && (
+                            <p className="mt-1 text-xs text-amber-700">
+                              This is {formatCurrency(getChargeAmount(order) - order.totalAmount)} more than the order total of {formatCurrency(order.totalAmount)}. Make sure the customer agreed to the extra charge.
+                            </p>
+                          )}
+                          {getChargeAmount(order) > MAX_CHARGE_AMOUNT && (
+                            <p className="mt-1 text-xs text-red-600">
+                              Amount cannot be more than {formatCurrency(MAX_CHARGE_AMOUNT)}.
+                            </p>
+                          )}
 
                           <input
                             type="text"
@@ -761,7 +946,7 @@ export default function OrdersList() {
                               setAdjustmentReasons(prev => ({ ...prev, [order.id]: e.target.value }))
                             }
                             maxLength={500}
-                            placeholder="Reason (optional) — e.g. sourdough sold out"
+                            placeholder="Reason (optional) — e.g. sourdough sold out, added a rosemary"
                             className="w-full mt-2 px-3 py-2 text-xs lg:text-sm text-gray-900 placeholder-gray-400 border border-gray-300 rounded-lg"
                           />
 
@@ -821,7 +1006,7 @@ export default function OrdersList() {
 
                         {/* Action Buttons */}
                         <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
-                          {/* Adjust Order Button - collect less when an item is short */}
+                          {/* Adjust Order Button - change items or the amount before collecting */}
                           {(order.stripePaymentIntentId || (order.stripeCustomerId && order.stripePaymentMethodId)) && (
                             <button
                               onClick={() => toggleAdjustOrder(order)}
@@ -845,10 +1030,10 @@ export default function OrdersList() {
                               disabled={
                                 capturingPayments.has(order.id) ||
                                 order.stripePaymentStatus === 'succeeded' ||
-                                getChargeAmount(order) < MIN_CHARGE_AMOUNT
+                                !isChargeAmountValid(order)
                               }
                               className={`flex-1 px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                                order.stripePaymentStatus === 'succeeded' || getChargeAmount(order) < MIN_CHARGE_AMOUNT
+                                order.stripePaymentStatus === 'succeeded' || !isChargeAmountValid(order)
                                   ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
                                   : capturingPayments.has(order.id)
                                   ? 'bg-blue-300 text-white cursor-not-allowed'

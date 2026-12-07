@@ -12,6 +12,8 @@ const getStripe = (): Stripe => {
 
 // Stripe rejects charges below $0.50 USD
 const MIN_CHARGE_AMOUNT = 0.5;
+// The amount can be typed by hand at delivery; cap it to catch typos (mirrors OrdersList).
+const MAX_CHARGE_AMOUNT = 1000;
 // Stripe metadata values are capped at 500 characters
 const MAX_METADATA_LENGTH = 500;
 
@@ -87,25 +89,27 @@ export async function POST(req: NextRequest) {
     let paymentIntent: Stripe.PaymentIntent;
 
     if (customerId && paymentMethodId && amount) {
-      // The amount can be adjusted at delivery time (e.g. a product sold out), so it is
-      // validated here rather than trusting whatever the client sent.
-      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < MIN_CHARGE_AMOUNT) {
+      // The amount can be adjusted at delivery time (a product sold out, an item was added,
+      // or the amount was typed by hand), so it is validated here rather than trusted.
+      if (
+        typeof amount !== 'number' ||
+        !Number.isFinite(amount) ||
+        amount < MIN_CHARGE_AMOUNT ||
+        amount > MAX_CHARGE_AMOUNT
+      ) {
         return NextResponse.json(
-          { error: `Amount must be a number of at least $${MIN_CHARGE_AMOUNT.toFixed(2)}` },
+          {
+            error: `Amount must be a number between $${MIN_CHARGE_AMOUNT.toFixed(2)} and $${MAX_CHARGE_AMOUNT.toFixed(2)}`
+          },
           { status: 400 }
         );
       }
 
       const hasOriginalAmount = typeof originalAmount === 'number' && Number.isFinite(originalAmount);
-      if (hasOriginalAmount && toCents(amount) > toCents(originalAmount)) {
-        return NextResponse.json(
-          { error: 'Amount cannot be greater than the original order total' },
-          { status: 400 }
-        );
-      }
-
       const amountInCents = toCents(amount);
-      const isAdjusted = hasOriginalAmount && amountInCents !== toCents(originalAmount);
+      const hasAdjustedItems = Array.isArray(adjustedItems);
+      // An adjustment is either a different amount or different items (e.g. a same-price swap).
+      const isAdjusted = hasOriginalAmount && (amountInCents !== toCents(originalAmount) || hasAdjustedItems);
       const reason = typeof adjustmentReason === 'string'
         ? adjustmentReason.trim().slice(0, MAX_METADATA_LENGTH)
         : '';
@@ -135,7 +139,7 @@ export async function POST(req: NextRequest) {
           amountCollected: amount,
           ...(hasOriginalAmount && { originalAmount }),
           ...(isAdjusted && reason && { adjustmentReason: reason }),
-          ...(isAdjusted && Array.isArray(adjustedItems) && { adjustedItems })
+          ...(isAdjusted && hasAdjustedItems && { adjustedItems })
         });
       }
     } else {
