@@ -482,11 +482,23 @@ export default function OrdersList() {
       );
       
       if (result.success) {
-        setCaptureMessages(prev => ({ 
-          ...prev, 
-          [order.id]: adjusted
-            ? `Payment of ${formatCurrency(chargeAmount)} captured successfully (order total was ${formatCurrency(order.totalAmount)}).`
-            : 'Payment captured successfully!'
+        const captureMessage = adjusted
+          ? `Payment of ${formatCurrency(chargeAmount)} captured successfully (order total was ${formatCurrency(order.totalAmount)}).`
+          : 'Payment captured successfully!';
+
+        // A collected payment means the customer has the order: mark it delivered too.
+        let message = captureMessage;
+        if (order.status !== 'delivered') {
+          const deliveryResult: Result = await markOrderAsDelivered(order.id);
+          message = deliveryResult.success
+            ? `${captureMessage} Order marked as delivered.`
+            // Starts with "Error" so it shows in red; the payment itself went through.
+            : `Error: ${captureMessage} But the order could not be marked as delivered (${deliveryResult.error}). Use Deliver.`;
+        }
+
+        setCaptureMessages(prev => ({
+          ...prev,
+          [order.id]: message
         }));
 
         // Refresh orders to show updated payment status

@@ -153,6 +153,16 @@ export default function SettingsPanel() {
   const handleSave = async () => {
     if (!config || !configApiUrl) return;
 
+    // An unnamed bread shows as an empty row in the website's flavor list.
+    const unnamedBreads = (config.BREAD_TYPES || []).filter((bread) => !bread.name?.trim());
+    if (unnamedBreads.length > 0) {
+      setSuccess(null);
+      setError(
+        `${unnamedBreads.length} bread type${unnamedBreads.length > 1 ? 's have' : ' has'} no name. Name or delete ${unnamedBreads.length > 1 ? 'them' : 'it'} before saving.`
+      );
+      return;
+    }
+
     try {
       setSaving(true);
       setError(null);
