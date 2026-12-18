@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Fragment } from 'react';
 import DeliveryMap from './DeliveryMap';
 import {
    markOrderAsDelivered, 
@@ -139,6 +139,8 @@ export default function OrdersList() {
   const [deliveryDays, setDeliveryDays] = useState<string[]>([]);
   // The delivery map is hidden until asked for (it also loads Google Maps only then).
   const [showMap, setShowMap] = useState(false);
+  // Completed orders are collapsed to one line; these are the ones opened by a click.
+  const [expandedOrders, setExpandedOrders] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     fetchOrders();
@@ -298,6 +300,27 @@ export default function OrdersList() {
 
   // Older orders have no fulfillmentType: they were all deliveries.
   const isPickup = (order: Order) => order.fulfillmentType === 'pickup';
+
+  // Nothing left to do: delivered, and paid (or there was no payment to collect).
+  const isCompleted = (order: Order) =>
+    order.status === 'delivered' && (isPaid(order) || !canCollectPayment(order));
+
+  // To do first, completed last; within each, deliveries before pickups.
+  // Array sort is stable, so orders otherwise keep their current order.
+  const sortOrdersForList = (list: Order[]) =>
+    [...list].sort(
+      (a, b) =>
+        Number(isCompleted(a)) - Number(isCompleted(b)) ||
+        Number(isPickup(a)) - Number(isPickup(b))
+    );
+
+  const toggleExpanded = (orderId: string) =>
+    setExpandedOrders(prev => {
+      const next = new Set(prev);
+      if (next.has(orderId)) next.delete(orderId);
+      else next.add(orderId);
+      return next;
+    });
 
   // Paid outside Stripe (cash, Venmo…): entered in the POS, payment recorded by hand.
   const isOtherPayment = (order: Order) => order.paymentMethod === 'other';
@@ -911,18 +934,50 @@ export default function OrdersList() {
               )}
               
               <div className="space-y-3 sm:space-y-4">
-                {[...selectedGroup.orders]
-                  // Deliveries first, then pickups (sort is stable: each group keeps its order).
-                  .sort((a, b) => Number(isPickup(a)) - Number(isPickup(b)))
-                  .map((order) => (
+                {sortOrdersForList(selectedGroup.orders).map((order, index, list) => (
+                  <Fragment key={order.id}>
+                  {/* Divider before the first completed order */}
+                  {isCompleted(order) && (index === 0 || !isCompleted(list[index - 1])) && (
+                    <div className="flex items-center gap-3 pt-3 text-sm font-semibold text-gray-500">
+                      <span>Completed ({list.filter(isCompleted).length})</span>
+                      <span className="flex-1 border-t border-gray-200" />
+                    </div>
+                  )}
+
+                  {isCompleted(order) && !expandedOrders.has(order.id) ? (
+                    /* Completed: one quiet line with the name; click to open the full card */
+                    <button
+                      onClick={() => toggleExpanded(order.id)}
+                      aria-expanded={false}
+                      className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-left opacity-80 hover:opacity-100 hover:bg-white transition-all"
+                    >
+                      <span aria-hidden="true" className="w-6 h-6 shrink-0 flex items-center justify-center rounded-full bg-green-100 text-green-700 text-sm font-bold">✓</span>
+                      <span className="flex-1 min-w-0 truncate font-semibold text-gray-700">
+                        {order.customerName?.trim() || 'No name provided'}
+                      </span>
+                      <span className="hidden sm:inline text-sm text-gray-500 whitespace-nowrap">
+                        {isPickup(order) ? 'Pickup' : 'Delivery'}
+                        {isPaid(order) ? ` · Paid ${formatCurrency(getOrderAmount(order))}` : ''}
+                      </span>
+                      <span aria-hidden="true" className="text-gray-400">▾</span>
+                    </button>
+                  ) : (
                   <div
-                    key={order.id}
                     className={`backdrop-blur-sm border-2 p-4 sm:p-5 rounded-xl shadow-md hover:shadow-lg hover:scale-[1.01] transition-all duration-200 ${
                       isOtherPayment(order)
                         ? 'bg-violet-50/70 border-dashed border-violet-300'
                         : 'bg-white/80 border-gray-200/50'
                     }`}
                   >
+                    {isCompleted(order) && (
+                      <button
+                        onClick={() => toggleExpanded(order.id)}
+                        aria-expanded={true}
+                        className="mb-2 -mt-1 text-sm font-medium text-gray-500 hover:text-gray-800 hover:underline"
+                      >
+                        ▴ Collapse
+                      </button>
+                    )}
                     <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 mb-3">
                       <div className="flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -941,45 +996,12 @@ export default function OrdersList() {
                           <h4 className="text-lg lg:text-xl font-bold text-black">
                             {order.customerName?.trim() || 'No name provided'}
                           </h4>
-                          {/* Payment Method Status Icon */}
-                          {isOtherPayment(order) ? (
+                          {isOtherPayment(order) && (
                             <span
                               title="Paid outside Stripe (cash, Venmo…). Entered in the POS."
                               className="px-2 py-0.5 text-xs font-semibold rounded-full bg-violet-100 text-violet-800 border border-violet-300"
                             >
                               Other payment
-                            </span>
-                          ) : order.stripeCustomerId && order.stripePaymentMethodId ? (
-                            <span title="Ready to collect payment">
-                              <svg 
-                                className="w-5 h-5 text-green-600" 
-                                fill="none" 
-                                stroke="currentColor" 
-                                viewBox="0 0 24 24"
-                              >
-                                <path 
-                                  strokeLinecap="round" 
-                                  strokeLinejoin="round" 
-                                  strokeWidth={2} 
-                                  d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" 
-                                />
-                              </svg>
-                            </span>
-                          ) : (
-                            <span title="This order does not have payment information to allow to collect a payment">
-                              <svg 
-                                className="w-5 h-5 text-amber-600" 
-                                fill="none" 
-                                stroke="currentColor" 
-                                viewBox="0 0 24 24"
-                              >
-                                <path 
-                                  strokeLinecap="round" 
-                                  strokeLinejoin="round" 
-                                  strokeWidth={2} 
-                                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" 
-                                />
-                              </svg>
                             </span>
                           )}
                         </div>
@@ -1362,6 +1384,8 @@ export default function OrdersList() {
                       </div>
                     </div>
                   </div>
+                  )}
+                  </Fragment>
                 ))}
               </div>
             </div>
