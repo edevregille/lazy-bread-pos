@@ -80,6 +80,15 @@ const MAX_CHARGE_AMOUNT = 1000;
 // Highest quantity selectable per line while adjusting.
 const MAX_ITEM_QUANTITY = 50;
 
+function Spinner() {
+  return (
+    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+    </svg>
+  );
+}
+
 export default function OrdersList() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -750,8 +759,8 @@ export default function OrdersList() {
     <div className="flex flex-col lg:flex-row h-full gap-4 sm:gap-5 lg:gap-6">
       {/* Delivery Date Navigation - Mobile: Horizontal scroll, Desktop: Sidebar */}
       <div className="lg:w-64 bg-white/90 backdrop-blur-sm rounded-2xl shadow-lg border border-gray-200/50 p-4 sm:p-5 order-1 lg:order-1">
-        <h3 className="text-lg sm:text-xl font-bold text-gray-900 mb-3">Delivery Dates</h3>
         <div className="mb-4">{newOrderButton}</div>
+        <h3 className="text-lg sm:text-xl font-bold text-gray-900 mb-3">Delivery Dates</h3>
         
         {/* Mobile: Horizontal scrollable list */}
         <div className="lg:hidden overflow-x-auto pb-2">
@@ -1171,37 +1180,21 @@ export default function OrdersList() {
                           )}
                         </div>
 
-                        {/* Action Buttons */}
-                        <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
-                          {/* Adjust Order Button - change items or the amount before collecting */}
-                          {canCollectPayment(order) && (
-                            <button
-                              onClick={() => toggleAdjustOrder(order)}
-                              disabled={capturingPayments.has(order.id) || isPaid(order)}
-                              className={`px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                                isPaid(order) || capturingPayments.has(order.id)
-                                  ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
-                                  : editingOrders.has(order.id)
-                                  ? 'bg-gray-200 text-gray-800 hover:bg-gray-300'
-                                  : 'bg-white text-amber-700 border-2 border-amber-300 hover:bg-amber-50'
-                              }`}
-                            >
-                              {editingOrders.has(order.id) ? 'Cancel adjustment' : 'Adjust order'}
-                            </button>
-                          )}
-
-                          {/* Capture Payment Button */}
-                          {canCollectPayment(order) && (
+                        {/* Main action: collect the payment (the one big button). Orders that
+                            can't be collected (card order with no saved card) get Mark delivered instead. */}
+                        {canCollectPayment(order) ? (
+                          isPaid(order) ? (
+                            <div className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-base sm:text-lg font-semibold">
+                              <span aria-hidden="true">✓</span>
+                              Paid {formatCurrency(getOrderAmount(order))}
+                            </div>
+                          ) : (
                             <button
                               onClick={() => handleCapturePayment(order)}
-                              disabled={
-                                capturingPayments.has(order.id) ||
-                                isPaid(order) ||
+                              disabled={capturingPayments.has(order.id) || !isChargeAmountValid(order)}
+                              className={`w-full flex items-center justify-center gap-2 px-4 py-3 sm:py-3.5 rounded-xl text-base sm:text-lg font-semibold transition-all duration-200 active:scale-[0.98] shadow-md hover:shadow-lg ${
                                 !isChargeAmountValid(order)
-                              }
-                              className={`flex-1 px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                                isPaid(order) || !isChargeAmountValid(order)
-                                  ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
+                                  ? 'bg-gray-100 text-gray-500 cursor-not-allowed shadow-none'
                                   : capturingPayments.has(order.id)
                                   ? 'bg-blue-300 text-white cursor-not-allowed'
                                   : isAdjusted(order)
@@ -1212,75 +1205,81 @@ export default function OrdersList() {
                               }`}
                             >
                               {capturingPayments.has(order.id) ? (
-                                <span className="flex items-center justify-center gap-2">
-                                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                                  </svg>
-                                  {isOtherPayment(order) ? 'Saving...' : 'Capturing...'}
-                                </span>
+                                <>
+                                  <Spinner />
+                                  {isOtherPayment(order) ? 'Saving…' : 'Capturing…'}
+                                </>
                               ) : isOtherPayment(order) ? (
-                                isPaid(order)
-                                  ? 'Payment collected ✓'
-                                  : isAdjusted(order)
-                                  ? `Payment collected · ${formatCurrency(getChargeAmount(order))}`
-                                  : 'Payment collected'
-                              ) : order.stripePaymentStatus === 'succeeded' ? (
-                                'Payment Captured ✓'
-                              ) : isAdjusted(order) ? (
-                                `Collect ${formatCurrency(getChargeAmount(order))}`
+                                `Payment collected · ${formatCurrency(getChargeAmount(order))}`
                               ) : (
-                                'Collect Payment'
+                                <>
+                                  <span aria-hidden="true">💳</span>
+                                  Collect {formatCurrency(getChargeAmount(order))}
+                                </>
                               )}
                             </button>
-                          )}
-
-                          {/* Mark as Delivered Button */}
+                          )
+                        ) : order.status === 'delivered' ? (
+                          <div className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-base sm:text-lg font-semibold">
+                            <span aria-hidden="true">✓</span> Delivered
+                          </div>
+                        ) : (
                           <button
                             onClick={() => handleMarkAsDelivered(order)}
-                            disabled={deliveringOrders.has(order.id) || order.status === 'delivered'}
-                            className={`flex-1 px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                              order.status === 'delivered'
-                                ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
-                                : deliveringOrders.has(order.id)
+                            disabled={deliveringOrders.has(order.id)}
+                            className={`w-full flex items-center justify-center gap-2 px-4 py-3 sm:py-3.5 rounded-xl text-base sm:text-lg font-semibold transition-all duration-200 active:scale-[0.98] shadow-md hover:shadow-lg ${
+                              deliveringOrders.has(order.id)
                                 ? 'bg-green-300 text-white cursor-not-allowed'
                                 : 'bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white'
                             }`}
                           >
-                            {deliveringOrders.has(order.id) ? (
-                              <span className="flex items-center justify-center gap-2">
-                                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                                </svg>
-                                Processing...
-                              </span>
-                            ) : order.status === 'delivered' ? (
-                              'Delivered ✓'
-                            ) : (
-                              'Mark as Delivered'
-                            )}
+                            {deliveringOrders.has(order.id) ? <><Spinner /> Processing…</> : '✓ Mark delivered'}
                           </button>
+                        )}
 
-                          {/* Cancel Order Button - customer changed their mind; deletes the order */}
-                          <button
-                            onClick={() => openCancelDialog(order)}
-                            disabled={isPaid(order) || capturingPayments.has(order.id)}
-                            title={
-                              !isPaid(order)
-                                ? 'Permanently delete this order'
-                                : isOtherPayment(order)
-                                ? 'Payment was already collected, so this order is kept.'
-                                : 'Payment was already collected. Refund it in Stripe before deleting this order.'
-                            }
-                            className={`px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                              isPaid(order) || capturingPayments.has(order.id)
-                                ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
-                                : 'bg-white text-red-600 border-2 border-red-300 hover:bg-red-50'
-                            }`}
-                          >
-                            Cancel order
-                          </button>
+                        {/* Secondary actions: small and quiet */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canCollectPayment(order) && !isPaid(order) && (
+                            <button
+                              onClick={() => toggleAdjustOrder(order)}
+                              disabled={capturingPayments.has(order.id)}
+                              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+                                editingOrders.has(order.id)
+                                  ? 'bg-gray-200 text-gray-800 border-gray-300 hover:bg-gray-300'
+                                  : 'bg-white text-amber-700 border-amber-300 hover:bg-amber-50'
+                              }`}
+                            >
+                              {editingOrders.has(order.id) ? 'Cancel adjustment' : '✎ Adjust'}
+                            </button>
+                          )}
+
+                          {canCollectPayment(order) && (
+                            order.status === 'delivered' ? (
+                              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium text-green-800 bg-green-50 border border-green-200">
+                                ✓ Delivered
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleMarkAsDelivered(order)}
+                                disabled={deliveringOrders.has(order.id)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-white text-green-700 border border-green-300 hover:bg-green-50 transition-colors active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                {deliveringOrders.has(order.id) ? <><Spinner /> Saving…</> : '✓ Mark delivered'}
+                              </button>
+                            )
+                          )}
+
+                          {/* Cancel: destructive and rare, so plain text, kept apart. Paid orders can't be deleted. */}
+                          {!isPaid(order) && (
+                            <button
+                              onClick={() => openCancelDialog(order)}
+                              disabled={capturingPayments.has(order.id)}
+                              title="Permanently delete this order"
+                              className="ml-auto px-2 py-1.5 text-sm font-medium text-red-600 hover:text-red-700 hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              Cancel order
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
