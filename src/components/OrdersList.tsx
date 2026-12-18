@@ -937,8 +937,9 @@ export default function OrdersList() {
                             <span aria-hidden="true">{isPickup(order) ? '🛍️' : '🚚'}</span>
                             {isPickup(order) ? 'Pickup' : 'Delivery'}
                           </span>
-                          <h4 className="text-base lg:text-lg font-semibold text-black">
-                            Order #{order.id}
+                          {/* Customer name is the card title: what the person collecting payments looks for */}
+                          <h4 className="text-lg lg:text-xl font-bold text-black">
+                            {order.customerName?.trim() || 'No name provided'}
                           </h4>
                           {/* Payment Method Status Icon */}
                           {isOtherPayment(order) ? (
@@ -983,9 +984,6 @@ export default function OrdersList() {
                           )}
                         </div>
                         <div className="space-y-1 mt-1">
-                          <p className="text-xs lg:text-sm text-gray-500">
-                            {order.customerName || 'No name provided'}
-                          </p>
                           <p className="text-xs lg:text-sm text-gray-500">
                             {order.email || 'No email provided'}
                           </p>

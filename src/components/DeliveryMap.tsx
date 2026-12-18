@@ -272,9 +272,7 @@ export default function DeliveryMap({ orders, deliveryDate }: DeliveryMapProps) 
                 <p style="margin: 0 0 4px 0; font-size: 13px; color: #6E6152; line-height: 1.4;">
                   ${address}
                 </p>
-                <p style="margin: 0; font-size: 12px; color: #8B7D6B; font-weight: 500;">
-                  Order #${order.id}
-                </p>
+
               </div>
             `
           });
