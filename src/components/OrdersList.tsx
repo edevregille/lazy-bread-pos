@@ -8,7 +8,9 @@ import {
    capturePayment,
    cancelOrder,
    formatDeliveryDate,
+   markPaymentCollected,
 } from '@/lib/deliveryService';
+import NewOrderDialog from './NewOrderDialog';
 import { products as fallbackProducts } from '@/config/config';
 
 type OrderItem = {
@@ -43,12 +45,18 @@ interface Order {
   status: 'pending' | 'confirmed' | 'delivered' | 'cancelled';
   createdAt: Date;
   userId?: string;
-  stripeCustomerId: string;
+  stripeCustomerId?: string;
   stripePaymentIntentId?: string | null;
   stripeSetupIntentId?: string;
   stripePaymentMethodId?: string;
-  stripePaymentStatus: string;
+  stripePaymentStatus?: string;
   amountCollected?: number;
+  fulfillmentType?: 'pickup' | 'delivery';
+  // 'other' = paid outside Stripe (cash, Venmo…), entered in the POS. Missing = card.
+  paymentMethod?: 'card' | 'other';
+  // Only on 'other' orders: set by "Payment collected".
+  paymentStatus?: 'pending' | 'collected';
+  paymentCollectedAt?: string;
 }
 
 interface OrdersResponse {
@@ -93,6 +101,9 @@ export default function OrdersList() {
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+  // "New order" form (orders paid outside Stripe)
+  const [showNewOrder, setShowNewOrder] = useState(false);
+  const [deliveryDays, setDeliveryDays] = useState<string[]>([]);
 
   useEffect(() => {
     fetchOrders();
@@ -111,6 +122,8 @@ export default function OrdersList() {
     try {
       const response = await fetch(apiUrl);
       const data = await response.json();
+      const days: unknown = data?.config?.BUSINESS_SETTINGS?.deliveryDays;
+      if (Array.isArray(days)) setDeliveryDays(days.filter((d): d is string => typeof d === 'string'));
       const breads: Array<{ id: string; name: string; price: number }> = data?.config?.BREAD_TYPES ?? [];
       const items = breads
         .filter(b => b && typeof b.price === 'number' && b.price > 0)
@@ -236,6 +249,25 @@ export default function OrdersList() {
 
   const getOrderItems = (order: Order): OrderItem[] => order.items || [];
 
+  // Paid outside Stripe (cash, Venmo…): entered in the POS, payment recorded by hand.
+  const isOtherPayment = (order: Order) => order.paymentMethod === 'other';
+
+  const isPaid = (order: Order) =>
+    order.stripePaymentStatus === 'succeeded' || order.paymentStatus === 'collected';
+
+  // Card orders need a saved card (or a PaymentIntent) before a payment can be collected.
+  const canCollectPayment = (order: Order) =>
+    isOtherPayment(order) ||
+    Boolean(order.stripePaymentIntentId || (order.stripeCustomerId && order.stripePaymentMethodId));
+
+  const handleOrderCreated = (deliveryDate: string, customerName: string) => {
+    setShowNewOrder(false);
+    setSelectedDeliveryDate(formatDeliveryDate(deliveryDate));
+    setCancelNotice(`Order for ${customerName} was created.`);
+    setTimeout(() => setCancelNotice(null), 4000);
+    fetchOrders();
+  };
+
   const getLineTotal = (item: OrderItem) => (item.price || 0) * (item.quantity || 0);
 
   const sumItems = (items: OrderItem[]) =>
@@ -283,7 +315,9 @@ export default function OrdersList() {
 
   const isChargeAmountValid = (order: Order): boolean => {
     const amount = getChargeAmount(order);
-    return amount >= MIN_CHARGE_AMOUNT && amount <= MAX_CHARGE_AMOUNT;
+    // Stripe's minimum charge doesn't apply when nothing goes through Stripe.
+    const min = isOtherPayment(order) ? 0 : MIN_CHARGE_AMOUNT;
+    return amount >= min && amount <= MAX_CHARGE_AMOUNT;
   };
 
   const clearAdjustment = (orderId: string) => {
@@ -426,6 +460,10 @@ export default function OrdersList() {
 
   const handleCapturePayment = async (order: Order) => {
     if (capturingPayments.has(order.id)) return;
+    if (isOtherPayment(order)) {
+      await handleMarkPaymentCollected(order);
+      return;
+    }
 
     // Check if we have the required information for payment capture
     if (!order.stripePaymentIntentId && (!order.stripeCustomerId || !order.stripePaymentMethodId)) {
@@ -461,7 +499,7 @@ export default function OrdersList() {
     try {
       const result: Result = await capturePayment(
         order.stripePaymentIntentId || undefined,
-        order.stripeCustomerId,
+        order.stripeCustomerId ?? '',
         order.stripePaymentMethodId || undefined,
         chargeAmount,
         order.id,
@@ -527,6 +565,68 @@ export default function OrdersList() {
         const newSet = new Set(prev);
         newSet.delete(order.id);
         return newSet;
+      });
+    }
+  };
+
+  // Orders paid outside Stripe: record the payment (nothing is charged), then mark
+  // the order delivered, the same as after a card payment.
+  const handleMarkPaymentCollected = async (order: Order) => {
+    const amount = getChargeAmount(order);
+    const adjusted = isAdjusted(order);
+    if (!isChargeAmountValid(order)) {
+      setCaptureMessages(prev => ({
+        ...prev,
+        [order.id]: `Error: Amount must be between ${formatCurrency(0)} and ${formatCurrency(MAX_CHARGE_AMOUNT)}.`
+      }));
+      return;
+    }
+
+    setCapturingPayments(prev => new Set(prev).add(order.id));
+    setCaptureMessages(prev => ({ ...prev, [order.id]: '' }));
+    try {
+      const result: Result = await markPaymentCollected(
+        order.id,
+        amount,
+        adjusted || hasItemChanges(order)
+          ? {
+              originalAmount: order.totalAmount,
+              reason: adjustmentReasons[order.id]?.trim() || undefined,
+              items: (draftItems[order.id] ?? [])
+                .filter(item => !item.added || item.quantity > 0)
+                .map(({ id, name, price, quantity }) => ({ id, name, price, quantity }))
+            }
+          : undefined
+      );
+      if (!result.success) {
+        setCaptureMessages(prev => ({ ...prev, [order.id]: `Error: ${result.error}` }));
+        return;
+      }
+
+      const collectedMessage = `Payment of ${formatCurrency(amount)} marked as collected.`;
+      let message = collectedMessage;
+      if (order.status !== 'delivered') {
+        const deliveryResult: Result = await markOrderAsDelivered(order.id);
+        message = deliveryResult.success
+          ? `${collectedMessage} Order marked as delivered.`
+          : `Error: ${collectedMessage} But the order could not be marked as delivered (${deliveryResult.error}). Use Deliver.`;
+      }
+      setCaptureMessages(prev => ({ ...prev, [order.id]: message }));
+
+      setTimeout(() => {
+        clearAdjustment(order.id);
+        fetchOrders();
+        setCaptureMessages(prev => {
+          const next = { ...prev };
+          delete next[order.id];
+          return next;
+        });
+      }, 2000);
+    } finally {
+      setCapturingPayments(prev => {
+        const next = new Set(prev);
+        next.delete(order.id);
+        return next;
       });
     }
   };
@@ -600,12 +700,32 @@ export default function OrdersList() {
     );
   }
 
+  const newOrderDialog = showNewOrder && (
+    <NewOrderDialog
+      catalog={catalog}
+      deliveryDays={deliveryDays}
+      onClose={() => setShowNewOrder(false)}
+      onCreated={handleOrderCreated}
+    />
+  );
+
+  const newOrderButton = (
+    <button
+      onClick={() => setShowNewOrder(true)}
+      className="px-3 py-1.5 bg-gradient-to-r from-violet-600 to-violet-700 hover:from-violet-700 hover:to-violet-800 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md hover:shadow-lg transition-all duration-200 active:scale-95"
+    >
+      + New order
+    </button>
+  );
+
   if (orders.length === 0) {
     return (
       <div className="flex justify-center items-center p-4 sm:p-8">
-        <div className="bg-white/90 backdrop-blur-sm p-6 sm:p-8 rounded-2xl shadow-lg border border-gray-200/50">
+        <div className="bg-white/90 backdrop-blur-sm p-6 sm:p-8 rounded-2xl shadow-lg border border-gray-200/50 text-center space-y-4">
           <div className="text-lg sm:text-xl font-semibold text-gray-600">No orders found</div>
+          {newOrderButton}
         </div>
+        {newOrderDialog}
       </div>
     );
   }
@@ -616,12 +736,15 @@ export default function OrdersList() {
       <div className="lg:w-64 bg-white/90 backdrop-blur-sm rounded-2xl shadow-lg border border-gray-200/50 p-4 sm:p-5 order-1 lg:order-1">
         <div className="flex justify-between items-center mb-4">
           <h3 className="text-lg sm:text-xl font-bold text-gray-900">Delivery Dates</h3>
+          <div className="flex gap-2">
+          {newOrderButton}
           <button
             onClick={fetchOrders}
             className="px-3 py-1.5 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md hover:shadow-lg transition-all duration-200 active:scale-95"
           >
             Refresh
           </button>
+          </div>
         </div>
         
         {/* Mobile: Horizontal scrollable list */}
@@ -713,7 +836,11 @@ export default function OrdersList() {
                 {selectedGroup.orders.map((order) => (
                   <div
                     key={order.id}
-                    className="bg-white/80 backdrop-blur-sm border-2 border-gray-200/50 p-4 sm:p-5 rounded-xl shadow-md hover:shadow-lg hover:scale-[1.01] transition-all duration-200"
+                    className={`backdrop-blur-sm border-2 p-4 sm:p-5 rounded-xl shadow-md hover:shadow-lg hover:scale-[1.01] transition-all duration-200 ${
+                      isOtherPayment(order)
+                        ? 'bg-violet-50/70 border-dashed border-violet-300'
+                        : 'bg-white/80 border-gray-200/50'
+                    }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 mb-3">
                       <div className="flex-1">
@@ -722,7 +849,14 @@ export default function OrdersList() {
                             Order #{order.id}
                           </h4>
                           {/* Payment Method Status Icon */}
-                          {order.stripeCustomerId && order.stripePaymentMethodId ? (
+                          {isOtherPayment(order) ? (
+                            <span
+                              title="Paid outside Stripe (cash, Venmo…). Entered in the POS."
+                              className="px-2 py-0.5 text-xs font-semibold rounded-full bg-violet-100 text-violet-800 border border-violet-300"
+                            >
+                              Other payment
+                            </span>
+                          ) : order.stripeCustomerId && order.stripePaymentMethodId ? (
                             <span title="Ready to collect payment">
                               <svg 
                                 className="w-5 h-5 text-green-600" 
@@ -795,13 +929,13 @@ export default function OrdersList() {
                             delivery:{order.status}
                           </span>
                         )}
-                        {order.stripePaymentStatus && (
+                        {(isOtherPayment(order) ? order.paymentStatus : order.stripePaymentStatus) && (
                           <span className={`inline-block px-2.5 py-1 text-xs font-semibold rounded-full mt-1 shadow-sm ${
-                            order.stripePaymentStatus === 'succeeded' 
+                            isPaid(order)
                               ? 'bg-gradient-to-r from-green-100 to-green-200 text-green-800 border border-green-300/50' 
                               : 'bg-gradient-to-r from-yellow-100 to-yellow-200 text-yellow-800 border border-yellow-300/50'
                           }`}>
-                            payment:{order.stripePaymentStatus}
+                            payment:{isOtherPayment(order) ? order.paymentStatus : order.stripePaymentStatus}
                           </span>
                         )}
                       </div>
@@ -962,7 +1096,7 @@ export default function OrdersList() {
                             className="w-full mt-2 px-3 py-2 text-xs lg:text-sm text-gray-900 placeholder-gray-400 border border-gray-300 rounded-lg"
                           />
 
-                          {getChargeAmount(order) < MIN_CHARGE_AMOUNT && (
+                          {!isOtherPayment(order) && getChargeAmount(order) < MIN_CHARGE_AMOUNT && (
                             <p className="mt-1 text-xs text-amber-700">
                               Below the {formatCurrency(MIN_CHARGE_AMOUNT)} minimum charge — mark the order as delivered without collecting a payment.
                             </p>
@@ -1019,12 +1153,12 @@ export default function OrdersList() {
                         {/* Action Buttons */}
                         <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
                           {/* Adjust Order Button - change items or the amount before collecting */}
-                          {(order.stripePaymentIntentId || (order.stripeCustomerId && order.stripePaymentMethodId)) && (
+                          {canCollectPayment(order) && (
                             <button
                               onClick={() => toggleAdjustOrder(order)}
-                              disabled={capturingPayments.has(order.id) || order.stripePaymentStatus === 'succeeded'}
+                              disabled={capturingPayments.has(order.id) || isPaid(order)}
                               className={`px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                                order.stripePaymentStatus === 'succeeded' || capturingPayments.has(order.id)
+                                isPaid(order) || capturingPayments.has(order.id)
                                   ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
                                   : editingOrders.has(order.id)
                                   ? 'bg-gray-200 text-gray-800 hover:bg-gray-300'
@@ -1036,21 +1170,23 @@ export default function OrdersList() {
                           )}
 
                           {/* Capture Payment Button */}
-                          {(order.stripePaymentIntentId || (order.stripeCustomerId && order.stripePaymentMethodId)) && (
+                          {canCollectPayment(order) && (
                             <button
                               onClick={() => handleCapturePayment(order)}
                               disabled={
                                 capturingPayments.has(order.id) ||
-                                order.stripePaymentStatus === 'succeeded' ||
+                                isPaid(order) ||
                                 !isChargeAmountValid(order)
                               }
                               className={`flex-1 px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                                order.stripePaymentStatus === 'succeeded' || !isChargeAmountValid(order)
+                                isPaid(order) || !isChargeAmountValid(order)
                                   ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
                                   : capturingPayments.has(order.id)
                                   ? 'bg-blue-300 text-white cursor-not-allowed'
                                   : isAdjusted(order)
                                   ? 'bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white'
+                                  : isOtherPayment(order)
+                                  ? 'bg-gradient-to-r from-violet-600 to-violet-700 hover:from-violet-700 hover:to-violet-800 text-white'
                                   : 'bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white'
                               }`}
                             >
@@ -1060,8 +1196,14 @@ export default function OrdersList() {
                                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                                   </svg>
-                                  Capturing...
+                                  {isOtherPayment(order) ? 'Saving...' : 'Capturing...'}
                                 </span>
+                              ) : isOtherPayment(order) ? (
+                                isPaid(order)
+                                  ? 'Payment collected ✓'
+                                  : isAdjusted(order)
+                                  ? `Payment collected · ${formatCurrency(getChargeAmount(order))}`
+                                  : 'Payment collected'
                               ) : order.stripePaymentStatus === 'succeeded' ? (
                                 'Payment Captured ✓'
                               ) : isAdjusted(order) ? (
@@ -1102,14 +1244,16 @@ export default function OrdersList() {
                           {/* Cancel Order Button - customer changed their mind; deletes the order */}
                           <button
                             onClick={() => openCancelDialog(order)}
-                            disabled={order.stripePaymentStatus === 'succeeded' || capturingPayments.has(order.id)}
+                            disabled={isPaid(order) || capturingPayments.has(order.id)}
                             title={
-                              order.stripePaymentStatus === 'succeeded'
-                                ? 'Payment was already collected. Refund it in Stripe before deleting this order.'
-                                : 'Permanently delete this order'
+                              !isPaid(order)
+                                ? 'Permanently delete this order'
+                                : isOtherPayment(order)
+                                ? 'Payment was already collected, so this order is kept.'
+                                : 'Payment was already collected. Refund it in Stripe before deleting this order.'
                             }
                             className={`px-4 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold transition-all duration-200 active:scale-95 shadow-md hover:shadow-lg ${
-                              order.stripePaymentStatus === 'succeeded' || capturingPayments.has(order.id)
+                              isPaid(order) || capturingPayments.has(order.id)
                                 ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
                                 : 'bg-white text-red-600 border-2 border-red-300 hover:bg-red-50'
                             }`}
@@ -1126,6 +1270,8 @@ export default function OrdersList() {
           </div>
         )}
       </div>
+
+      {newOrderDialog}
 
       {/* Cancel order confirmation */}
       {orderToCancel && (

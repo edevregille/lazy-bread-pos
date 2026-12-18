@@ -1,6 +1,14 @@
 import { NextResponse, NextRequest } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/config/authOptions";
+import { ordersApiHeaders } from "@/lib/ordersApi";
 
 export async function POST(req: NextRequest) {
+  // Only signed-in POS users.
+  const session = await getServerSession(authOptions);
+  if (!session) {
+    return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  }
   try {
     const { orderId, status } = await req.json();
     
@@ -29,9 +37,7 @@ export async function POST(req: NextRequest) {
     // Update order from the AWS API Gateway
     const response = await fetch(`${apiGatewayUrl}/orders`, {
         method: 'PUT',
-        headers: {
-        'Content-Type': 'application/json',
-        },
+        headers: ordersApiHeaders(),
         body: JSON.stringify({ orderId, status }),
     });
 

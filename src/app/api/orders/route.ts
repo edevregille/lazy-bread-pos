@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/config/authOptions";
+import { ordersApiHeaders } from "@/lib/ordersApi";
 
 export async function GET() {
+  // Only signed-in POS users.
+  const session = await getServerSession(authOptions);
+  if (!session) {
+    return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  }
   try {
     // Get the API Gateway URL from environment variable
     const apiGatewayUrl = process.env.SERVICE_ORDERS_MGT_API_URL;
@@ -15,9 +23,7 @@ export async function GET() {
     // Fetch orders from the AWS API Gateway
     const response = await fetch(`${apiGatewayUrl}/orders`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: ordersApiHeaders(),
     });
 
     if (!response.ok) {

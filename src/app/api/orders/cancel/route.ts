@@ -2,6 +2,7 @@ import { NextResponse, NextRequest } from "next/server";
 import { getServerSession } from "next-auth";
 import Stripe from "stripe";
 import { authOptions } from "@/config/authOptions";
+import { ordersApiHeaders } from "@/lib/ordersApi";
 
 let _stripe: Stripe | null = null;
 
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
 
     const response = await fetch(`${apiGatewayUrl}/orders`, {
       method: "DELETE",
-      headers: { "Content-Type": "application/json" },
+      headers: ordersApiHeaders(),
       body: JSON.stringify({ orderId }),
     });
     const data = await response.json().catch(() => ({}));

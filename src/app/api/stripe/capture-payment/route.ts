@@ -1,5 +1,8 @@
 import { NextResponse, NextRequest } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/config/authOptions";
 import Stripe from "stripe";
+import { ordersApiHeaders } from "@/lib/ordersApi";
 
 let _stripe: Stripe | null = null;
 
@@ -50,9 +53,7 @@ async function updateOrderPaymentInfo(
     // order total when an item was short at delivery.
     const updateResponse = await fetch(`${ordersApiUrl}/orders`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: ordersApiHeaders(),
       body: JSON.stringify({
         orderId: orderId,
         paymentIntentId: paymentIntentId,
@@ -75,6 +76,11 @@ async function updateOrderPaymentInfo(
 }
 
 export async function POST(req: NextRequest) {
+  // Only signed-in POS users.
+  const session = await getServerSession(authOptions);
+  if (!session) {
+    return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  }
   try {
     const {
       customerId,

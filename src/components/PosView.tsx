@@ -4,18 +4,12 @@ import { useState, useEffect, ChangeEvent } from "react";
 import { Reader } from "@/components/reader";
 import { Input } from "@/components/input";
 import { StatusMessage } from "@/components/statusMessage";
-import Header from "@/components/Header";
-import OrdersList from "@/components/OrdersList";
 import { useSession } from "next-auth/react";
 import { Reader as ReaderType } from "@stripe/terminal-js";
 import { Product, Cart, LogLevel } from "@/app/types";
 import { products } from "@/config/config";
 import { calculateCartTotal, isValidEmail, fetchReaders, pay, retrievePaymentStatus } from "@/lib/utils";
 import Receipt from "@/components/receipt";
-import CustomersList from "@/components/CustomersList";
-import RevenueView from "@/components/RevenueView";
-import WebAnalyticsView from "@/components/WebAnalyticsView";
-import SettingsPanel from "@/components/SettingsPanel";
 
 const initQty: Cart = {
   additionalCharges: 0,
@@ -23,9 +17,9 @@ const initQty: Cart = {
 
 products.map((el: Product) => el.id).forEach((el: string) => (initQty[el] = 0));
 
-export default function Console() {
+/** Point of Sale: sell at the stand with the Stripe Terminal reader (/pos). */
+export default function PosView() {
   const { data: session } = useSession();
-  const [activeTab, setActiveTab] = useState<'pos' | 'orders' | 'customers' | 'revenue' | 'webAnalytics' | 'settings'>('pos');
   const [cart, setCart] = useState<Cart>(initQty);
   const [reader, setReader] = useState<ReaderType | null>(null);
   const [statusMsg, setStatusMsg] = useState<{
@@ -167,13 +161,6 @@ export default function Console() {
   };
 
   return (
-    <div className="font-sans bg-gradient-to-br from-gray-50 via-gray-100 to-gray-200 min-h-screen p-3 sm:p-4 md:p-6">
-      <Header activeTab={activeTab} onTabChange={setActiveTab} />
-      {session && (
-        <>
-
-          {/* POS Tab Content */}
-          {activeTab === 'pos' && (
             <div className="space-y-6 sm:space-y-8">
               <Reader reader={reader} />
               
@@ -305,34 +292,5 @@ export default function Console() {
                 )}
               </div>
             </div>
-          )}
-
-          {/* Orders Tab Content */}
-          {activeTab === 'orders' && (
-            <OrdersList />
-          )}
-
-          {/* Customers Tab Content */}
-          {activeTab === 'customers' && (
-            <CustomersList />
-          )}
-
-          {/* Revenue Tab Content */}
-          {activeTab === 'revenue' && (
-            <RevenueView />
-          )}
-
-          {/* Web Analytics Tab Content */}
-          {activeTab === 'webAnalytics' && (
-            <WebAnalyticsView />
-          )}
-
-          {/* Settings Tab Content */}
-          {activeTab === 'settings' && (
-            <SettingsPanel />
-          )}
-        </>
-      )}
-    </div>
   );
 }

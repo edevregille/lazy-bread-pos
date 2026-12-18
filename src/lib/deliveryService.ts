@@ -141,3 +141,71 @@ export const cancelOrder = async (
     };
   }
 };
+
+export interface NewOrderInput {
+  customerName: string;
+  items: Array<{ id: string; quantity: number }>;
+  deliveryDate: string; // YYYY-MM-DD
+  fulfillmentType: 'pickup' | 'delivery';
+  address?: string;
+  city?: string;
+  zipCode?: string;
+  phone?: string;
+  email?: string;
+  comments?: string;
+  alreadyPaid: boolean;
+}
+
+// Create an order paid outside Stripe (cash, Venmo, ...). See /api/orders/create.
+export const createOtherPaymentOrder = async (input: NewOrderInput): Promise<Result> => {
+  try {
+    const response = await fetch('/api/orders/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || 'Failed to create order');
+    }
+    return { success: true };
+  } catch (error) {
+    console.error('Error creating order:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to create order',
+    };
+  }
+};
+
+// Record the payment of an order paid outside Stripe. Nothing is charged.
+export const markPaymentCollected = async (
+  orderId: string,
+  amount: number,
+  adjustment?: PaymentAdjustment
+): Promise<Result> => {
+  try {
+    const response = await fetch('/api/orders/payment-collected', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId,
+        amount,
+        originalAmount: adjustment?.originalAmount,
+        adjustmentReason: adjustment?.reason,
+        adjustedItems: adjustment?.items,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || 'Failed to mark payment as collected');
+    }
+    return { success: true };
+  } catch (error) {
+    console.error('Error marking payment as collected:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to mark payment as collected',
+    };
+  }
+};

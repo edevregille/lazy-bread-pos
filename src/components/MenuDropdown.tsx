@@ -1,31 +1,18 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { useSession, signOut } from "next-auth/react";
-
-type TabType = 'pos' | 'orders' | 'customers' | 'revenue' | 'webAnalytics' | 'settings';
+import { SECTIONS } from "@/config/sections";
 
 interface MenuDropdownProps {
-  activeTab: TabType;
-  onTabChange: (tab: TabType) => void;
+  /** href of the section being viewed, if any */
+  activeHref?: string;
 }
 
-interface MenuItem {
-  id: TabType;
-  label: string;
-  icon: string;
-}
+const menuItems = [{ href: '/', label: 'Home', icon: '🏠' }, ...SECTIONS];
 
-const menuItems: MenuItem[] = [
-  { id: 'pos', label: 'Point of Sale', icon: '💳' },
-  { id: 'orders', label: 'Deliveries', icon: '🚚' },
-  { id: 'customers', label: 'Customers', icon: '👥' },
-  { id: 'revenue', label: 'Revenue', icon: '📈' },
-  { id: 'webAnalytics', label: 'Web Analytics', icon: '📊' },
-  { id: 'settings', label: 'Settings', icon: '⚙️' },
-];
-
-export default function MenuDropdown({ activeTab, onTabChange }: MenuDropdownProps) {
+export default function MenuDropdown({ activeHref }: MenuDropdownProps) {
   const { data: session } = useSession();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -52,10 +39,6 @@ export default function MenuDropdown({ activeTab, onTabChange }: MenuDropdownPro
     signOut({ callbackUrl: "/login" });
   };
 
-  const handleTabClick = (tab: TabType) => {
-    onTabChange(tab);
-    setIsOpen(false);
-  };
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -86,11 +69,13 @@ export default function MenuDropdown({ activeTab, onTabChange }: MenuDropdownPro
           <div className="py-2">
             {/* Navigation Items */}
             {menuItems.map((item) => {
-              const isActive = activeTab === item.id;
+              const isActive = (activeHref ?? '/') === item.href;
               return (
-                <button
-                  key={item.id}
-                  onClick={() => handleTabClick(item.id)}
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setIsOpen(false)}
+                  aria-current={isActive ? 'page' : undefined}
                   className={`w-full flex items-center space-x-3 px-4 py-3 text-left transition-all duration-200 hover:bg-gray-50 ${
                     isActive
                       ? 'bg-gradient-to-r from-blue-50/50 to-white border-l-4 border-blue-600'
@@ -108,7 +93,7 @@ export default function MenuDropdown({ activeTab, onTabChange }: MenuDropdownPro
                   {isActive && (
                     <div className="w-2 h-2 bg-blue-600 rounded-full"></div>
                   )}
-                </button>
+                </Link>
               );
             })}
 
