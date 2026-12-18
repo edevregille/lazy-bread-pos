@@ -28,9 +28,8 @@ export default async function LoginPage({
   return (
     <main className="font-sans min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 via-gray-100 to-gray-200 p-4">
       <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-gray-200/60 p-8 text-center">
-        <div className="mx-auto mb-5 w-14 h-14 bg-gradient-to-br from-blue-600 to-blue-700 rounded-xl flex items-center justify-center shadow-lg">
-          <span className="text-white text-3xl" aria-hidden="true">🍞</span>
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo-lazy-bread.png" alt="Lazy Bread" width={160} height={160} className="mx-auto -my-4 w-40 h-40" />
         <h1 className="text-2xl font-bold text-gray-900">Lazy Bread Console</h1>
         <p className="mt-2 mb-8 text-sm text-gray-600">Sign in to continue</p>
 

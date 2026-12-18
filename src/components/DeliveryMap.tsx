@@ -255,9 +255,9 @@ export default function DeliveryMap({ orders, deliveryDate }: DeliveryMapProps) 
             icon: {
               path: window.google.maps.SymbolPath.CIRCLE,
               scale: 8,
-              fillColor: '#3B82F6',
+              fillColor: '#E0443F', // brand coral
               fillOpacity: 1,
-              strokeColor: '#1E40AF',
+              strokeColor: '#8F2622',
               strokeWeight: 2
             }
           });
@@ -266,13 +266,13 @@ export default function DeliveryMap({ orders, deliveryDate }: DeliveryMapProps) 
           const infoWindow = new window.google.maps.InfoWindow({
             content: `
               <div style="padding: 12px; max-width: 250px; min-width: 200px;">
-                <h3 style="margin: 0 0 6px 0; font-size: 16px; font-weight: bold; color: #1f2937;">
+                <h3 style="margin: 0 0 6px 0; font-size: 16px; font-weight: bold; color: #2E251E;">
                   ${order.customerName || 'Customer'}
                 </h3>
-                <p style="margin: 0 0 4px 0; font-size: 13px; color: #4b5563; line-height: 1.4;">
+                <p style="margin: 0 0 4px 0; font-size: 13px; color: #6E6152; line-height: 1.4;">
                   ${address}
                 </p>
-                <p style="margin: 0; font-size: 12px; color: #6b7280; font-weight: 500;">
+                <p style="margin: 0; font-size: 12px; color: #8B7D6B; font-weight: 500;">
                   Order #${order.id}
                 </p>
               </div>

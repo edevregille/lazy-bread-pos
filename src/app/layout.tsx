@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Inter, Playfair_Display } from "next/font/google";
 import "./globals.css";
 import Script from "next/script";
 
@@ -7,19 +7,21 @@ import SessionProvider from "./SessionProvider";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/config/authOptions";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+// Same fonts as lazy-bread-web: Inter for text, Playfair Display for titles.
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const playfair = Playfair_Display({
+  variable: "--font-playfair",
   subsets: ["latin"],
+  weight: ["600", "700"],
 });
 
 export const metadata: Metadata = {
   title: "Lazy Bread Console",
-  description: "Laxy Bread POS Console"
+  description: "Lazy Bread POS Console"
 };
 
 export default async function RootLayout({
@@ -31,7 +33,7 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        className={`${inter.variable} ${playfair.variable} antialiased`}
       >
         <Script
           id="dd-rum-sync"

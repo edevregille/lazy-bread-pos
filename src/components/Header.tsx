@@ -14,10 +14,11 @@ export default function Header() {
       <div className="flex items-center gap-3 min-w-0">
         {/* Logo and title go back to the section tiles */}
         <Link href="/" className="flex items-center gap-3 shrink-0" aria-label="Home">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-blue-600 to-blue-700 rounded-xl flex items-center justify-center shadow-lg">
-            <span className="text-white text-xl sm:text-2xl font-bold">🍞</span>
+          <div className="w-12 h-12 sm:w-14 sm:h-14 bg-white rounded-xl flex items-center justify-center shadow-md border border-gray-200 overflow-hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo-lazy-bread.png" alt="" width={56} height={56} className="w-full h-full scale-[1.12]" />
           </div>
-          <h1 className="hidden sm:block text-xl sm:text-3xl font-bold bg-gradient-to-r from-gray-900 to-gray-700 bg-clip-text text-transparent">
+          <h1 className="hidden sm:block text-xl sm:text-3xl font-bold text-gray-800">
             Lazy Bread Console
           </h1>
         </Link>

@@ -146,9 +146,10 @@ export default function OrdersList() {
     }
   }, [orders]);
 
-  const fetchOrders = async () => {
+  // silent: refresh in the background, keeping the current list on screen.
+  const fetchOrders = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       
       const response = await fetch('/api/orders');
@@ -157,16 +158,27 @@ export default function OrdersList() {
       if (data.success) {
         // Use orders directly from Firebase - they already have stripePaymentStatus
         setOrders(data.orders);
-      } else {
+      } else if (!silent) {
         setError('Failed to fetch orders');
       }
     } catch (err) {
-      setError('Error loading orders');
+      // A failed background refresh keeps the list on screen.
+      if (!silent) setError('Error loading orders');
       console.error('Error fetching orders:', err);
     } finally {
       setLoading(false);
     }
   };
+
+  // No Refresh button: the list reloads quietly whenever the POS comes back into
+  // view (switching back to the tab or app), so new online orders show up on their own.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchOrders(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
 
   const groupOrdersByDeliveryDate = (orders: Order[]): DeliveryDateSummary[] => {
     const groups: { [key: string]: DeliveryDateSummary } = {};
@@ -248,6 +260,9 @@ export default function OrdersList() {
   };
 
   const getOrderItems = (order: Order): OrderItem[] => order.items || [];
+
+  // Older orders have no fulfillmentType: they were all deliveries.
+  const isPickup = (order: Order) => order.fulfillmentType === 'pickup';
 
   // Paid outside Stripe (cash, Venmo…): entered in the POS, payment recorded by hand.
   const isOtherPayment = (order: Order) => order.paymentMethod === 'other';
@@ -690,7 +705,7 @@ export default function OrdersList() {
         <div className="bg-white/90 backdrop-blur-sm p-6 sm:p-8 rounded-2xl shadow-lg border border-gray-200/50 text-center">
           <div className="text-lg sm:text-xl font-semibold text-red-600 mb-4">{error}</div>
           <button
-            onClick={fetchOrders}
+            onClick={() => fetchOrders()}
             className="px-6 py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 active:scale-95"
           >
             Retry
@@ -712,9 +727,10 @@ export default function OrdersList() {
   const newOrderButton = (
     <button
       onClick={() => setShowNewOrder(true)}
-      className="px-3 py-1.5 bg-gradient-to-r from-violet-600 to-violet-700 hover:from-violet-700 hover:to-violet-800 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md hover:shadow-lg transition-all duration-200 active:scale-95"
+      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-violet-600 to-violet-700 hover:from-violet-700 hover:to-violet-800 text-white font-semibold rounded-xl text-sm sm:text-base shadow-md hover:shadow-lg transition-all duration-200 active:scale-95 whitespace-nowrap"
     >
-      + New order
+      <span aria-hidden="true" className="text-lg leading-none">+</span>
+      New order
     </button>
   );
 
@@ -734,18 +750,8 @@ export default function OrdersList() {
     <div className="flex flex-col lg:flex-row h-full gap-4 sm:gap-5 lg:gap-6">
       {/* Delivery Date Navigation - Mobile: Horizontal scroll, Desktop: Sidebar */}
       <div className="lg:w-64 bg-white/90 backdrop-blur-sm rounded-2xl shadow-lg border border-gray-200/50 p-4 sm:p-5 order-1 lg:order-1">
-        <div className="flex justify-between items-center mb-4">
-          <h3 className="text-lg sm:text-xl font-bold text-gray-900">Delivery Dates</h3>
-          <div className="flex gap-2">
-          {newOrderButton}
-          <button
-            onClick={fetchOrders}
-            className="px-3 py-1.5 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md hover:shadow-lg transition-all duration-200 active:scale-95"
-          >
-            Refresh
-          </button>
-          </div>
-        </div>
+        <h3 className="text-lg sm:text-xl font-bold text-gray-900 mb-3">Delivery Dates</h3>
+        <div className="mb-4">{newOrderButton}</div>
         
         {/* Mobile: Horizontal scrollable list */}
         <div className="lg:hidden overflow-x-auto pb-2">
@@ -844,7 +850,18 @@ export default function OrdersList() {
                   >
                     <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 mb-3">
                       <div className="flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {/* Pickup or delivery, first thing on the card */}
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs sm:text-sm font-bold uppercase tracking-wide rounded-full border ${
+                              isPickup(order)
+                                ? 'bg-gray-100 text-gray-800 border-gray-300'
+                                : 'bg-blue-50 text-blue-700 border-blue-200'
+                            }`}
+                          >
+                            <span aria-hidden="true">{isPickup(order) ? '🛍️' : '🚚'}</span>
+                            {isPickup(order) ? 'Pickup' : 'Delivery'}
+                          </span>
                           <h4 className="text-base lg:text-lg font-semibold text-black">
                             Order #{order.id}
                           </h4>
@@ -941,8 +958,20 @@ export default function OrdersList() {
                       </div>
                     </div>
                     
-                    {/* Delivery Address */}
-                    {(order.address || order.city || order.zipCode) && (
+                    {/* Customer note: often important (gate code, allergy, timing), so it stands out */}
+                    {order.comments?.trim() && (
+                      <div className="mb-3 p-3 sm:p-4 rounded-xl bg-yellow-50 border border-yellow-300 border-l-4 border-l-yellow-500">
+                        <h5 className="flex items-center gap-1.5 text-xs sm:text-sm font-bold uppercase tracking-wide text-yellow-900 mb-1">
+                          <span aria-hidden="true">📝</span> Customer note
+                        </h5>
+                        <p className="text-sm sm:text-base text-gray-900 whitespace-pre-line break-words">
+                          {order.comments.trim()}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Delivery Address (pickup orders are collected at the stand) */}
+                    {!isPickup(order) && (order.address || order.city || order.zipCode) && (
                       <div className="mb-3 p-3 sm:p-4 bg-gradient-to-br from-gray-50 to-white rounded-xl border border-gray-200/50">
                         <h5 className="text-xs sm:text-sm font-semibold text-gray-700 mb-1">Delivery Address:</h5>
                         <div className="text-xs sm:text-sm text-gray-600">
@@ -1115,14 +1144,6 @@ export default function OrdersList() {
                         ))
                       )}
                       
-                      {order.comments && (
-                        <div className="flex justify-between text-xs lg:text-sm border-t pt-2">
-                          <span className="text-gray-700">Comments</span>
-                          <span className="text-gray-600">
-                            {order.comments}
-                          </span>
-                        </div>
-                      )}
                     </div>
 
                     {/* Payment and Delivery Actions */}
