@@ -911,7 +911,10 @@ export default function OrdersList() {
               )}
               
               <div className="space-y-3 sm:space-y-4">
-                {selectedGroup.orders.map((order) => (
+                {[...selectedGroup.orders]
+                  // Deliveries first, then pickups (sort is stable: each group keeps its order).
+                  .sort((a, b) => Number(isPickup(a)) - Number(isPickup(b)))
+                  .map((order) => (
                   <div
                     key={order.id}
                     className={`backdrop-blur-sm border-2 p-4 sm:p-5 rounded-xl shadow-md hover:shadow-lg hover:scale-[1.01] transition-all duration-200 ${
