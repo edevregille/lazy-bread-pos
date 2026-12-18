@@ -113,6 +113,8 @@ export default function OrdersList() {
   // "New order" form (orders paid outside Stripe)
   const [showNewOrder, setShowNewOrder] = useState(false);
   const [deliveryDays, setDeliveryDays] = useState<string[]>([]);
+  // The delivery map is hidden until asked for (it also loads Google Maps only then).
+  const [showMap, setShowMap] = useState(false);
 
   useEffect(() => {
     fetchOrders();
@@ -819,22 +821,59 @@ export default function OrdersList() {
               </p>
             </div>
 
-            {/* Summary Statistics */}
+            {/* Bread Summary: compact rows, most ordered first, in columns so a long list stays short */}
             <div className="bg-white/90 backdrop-blur-sm p-5 sm:p-6 rounded-2xl shadow-lg border border-gray-200/50">
-              <h3 className="text-lg sm:text-xl lg:text-2xl font-bold text-gray-900 mb-4 sm:mb-5">Bread Summary</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
-                {Object.entries(selectedGroup.breadSummary).map(([breadName, quantity]) => (
-                  <div key={breadName} className="bg-gradient-to-br from-gray-50 to-white p-4 sm:p-5 rounded-xl border border-gray-200/50 shadow-sm hover:shadow-md transition-all duration-200 hover:scale-[1.02]">
-                    <div className="font-semibold text-gray-700 text-sm sm:text-base mb-2">{breadName}</div>
-                    <div className="text-2xl sm:text-3xl font-bold text-blue-600 mb-1">{quantity}</div>
-                    <div className="text-xs sm:text-sm text-gray-500">units ordered</div>
-                  </div>
-                ))}
+              <div className="flex items-baseline justify-between gap-3 mb-3">
+                <h3 className="text-lg sm:text-xl lg:text-2xl font-bold text-gray-900">Bread Summary</h3>
+                <span className="text-sm sm:text-base font-semibold text-gray-600">
+                  {getTotalBreadCount(selectedGroup.breadSummary)} bread
+                </span>
               </div>
+              <ul className="columns-1 sm:columns-2 lg:columns-3 gap-x-8">
+                {Object.entries(selectedGroup.breadSummary)
+                  .filter(([, quantity]) => quantity > 0)
+                  .sort(([nameA, a], [nameB, b]) => b - a || nameA.localeCompare(nameB))
+                  .map(([breadName, quantity]) => (
+                    <li
+                      key={breadName}
+                      className="break-inside-avoid flex items-center justify-between gap-3 py-1.5 border-b border-gray-100 text-sm sm:text-base"
+                    >
+                      <span className="text-gray-800 truncate" title={breadName}>{breadName}</span>
+                      <span className="shrink-0 min-w-[2.25rem] text-center px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-bold tabular-nums">
+                        {quantity}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
             </div>
-            
-            {/* Delivery Map */}
-            <DeliveryMap orders={selectedGroup.orders} deliveryDate={selectedGroup.date} />
+
+            {/* Delivery Map: hidden until asked for */}
+            {showMap ? (
+              <div className="space-y-2">
+                <div className="flex justify-end">
+                  <button
+                    onClick={() => setShowMap(false)}
+                    className="text-sm font-medium text-gray-600 hover:text-gray-900 hover:underline"
+                  >
+                    Hide map
+                  </button>
+                </div>
+                <DeliveryMap orders={selectedGroup.orders.filter(o => !isPickup(o))} deliveryDate={selectedGroup.date} />
+              </div>
+            ) : (
+              <button
+                onClick={() => setShowMap(true)}
+                className="w-full flex items-center justify-between gap-3 px-5 py-3 bg-white/90 rounded-2xl shadow-md border border-gray-200/50 text-left hover:border-blue-300 hover:shadow-lg transition-all"
+              >
+                <span className="flex items-center gap-2 font-semibold text-gray-800">
+                  <span aria-hidden="true">🗺️</span>
+                  Show delivery map
+                </span>
+                <span className="text-sm text-gray-500">
+                  {selectedGroup.orders.filter(o => !isPickup(o) && o.address).length} deliveries
+                </span>
+              </button>
+            )}
 
             {/* Orders List */}
             <div className="bg-white/90 backdrop-blur-sm p-5 sm:p-6 rounded-2xl shadow-lg border border-gray-200/50">
