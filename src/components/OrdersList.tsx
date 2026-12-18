@@ -80,6 +80,30 @@ const MAX_CHARGE_AMOUNT = 1000;
 // Highest quantity selectable per line while adjusting.
 const MAX_ITEM_QUANTITY = 50;
 
+// "Order ready" text, pre-filled when opening Messages from an order's phone number.
+function orderReadyMessage(order: { customerName?: string; fulfillmentType?: string }): string {
+  const firstName = order.customerName?.trim().split(/\s+/)[0];
+  const hi = firstName ? `Hi ${firstName}, ` : 'Hi, ';
+  return order.fulfillmentType === 'pickup'
+    ? `${hi}your Lazy Bread order is ready! It's in one of the grey bins on the steps at 55 NE Holman St, with your name on the bag. Come by anytime until 8pm.`
+    : `${hi}your Lazy Bread order was just delivered to your porch. Enjoy!`;
+}
+
+// sms: link that opens Messages (iMessage when available) with the text pre-filled.
+// US numbers are normalized to +1XXXXXXXXXX. Apple devices read the text from
+// "&body=", others from "?body=". Returns null when there's no usable number.
+function smsLink(phone: string | undefined, body: string): string | null {
+  const digits = (phone || '').replace(/\D/g, '');
+  const number =
+    digits.length === 10 ? `+1${digits}`
+    : digits.length === 11 && digits.startsWith('1') ? `+${digits}`
+    : digits.length >= 7 ? `+${digits}`
+    : null;
+  if (!number) return null;
+  const isApple = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+  return `sms:${number}${isApple ? '&' : '?'}body=${encodeURIComponent(body)}`;
+}
+
 function Spinner() {
   return (
     <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
@@ -962,9 +986,23 @@ export default function OrdersList() {
                           <p className="text-xs lg:text-sm text-gray-500">
                             {order.email || 'No email provided'}
                           </p>
-                          <p className="text-xs lg:text-sm text-gray-500">
-                            {order.phone || 'No phone provided'}
-                          </p>
+                          {(() => {
+                            const href = smsLink(order.phone, orderReadyMessage(order));
+                            return href ? (
+                              <a
+                                href={href}
+                                title="Text the customer that their order is ready (opens Messages)"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs lg:text-sm font-medium text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 transition-colors"
+                              >
+                                <span aria-hidden="true">💬</span>
+                                {order.phone}
+                              </a>
+                            ) : (
+                              <p className="text-xs lg:text-sm text-gray-500">
+                                {order.phone || 'No phone provided'}
+                              </p>
+                            );
+                          })()}
                           <p className="text-xs lg:text-sm text-gray-500">
                             {/* {order.createdAt ? order.createdAt.toLocaleDateString() : 'Unknown'} */}
                           </p>
